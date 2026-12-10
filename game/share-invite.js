@@ -12,9 +12,9 @@ export async function sharePlayerInvite(code, baseUrl) {
   }
   try {
     await navigator.clipboard.writeText(invite.url);
-    return 'Invite link copied. Send it to the second player.';
+    return 'Invite link copied. Share it with your players.';
   } catch {
-    window.prompt('Copy this link and send it to the second player:', invite.url);
+    window.prompt('Copy this room link to invite players', invite.url);
     return '';
   }
 }

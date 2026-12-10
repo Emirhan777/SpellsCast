@@ -49,13 +49,21 @@ const TRAIL_MAX = 64;
 const CAST_MIN_STEP = 0.004;
 const CAST_MAX_POINTS = 600;   // ~12s of continuous drawing; a safety valve
 
-// Two slots, two looks. Slot 0 is the classic white-hot tip.
+// Wizard numbers on the display and controllers match these slot colors.
 export const BLADE_COLORS = [
   { core: "#ffffff", glow: "#7fdcff", spark: "#d8f6ff" },
   { core: "#ffffff", glow: "#ff9ad5", spark: "#ffd9ef" },
+  { core: "#ffffff", glow: "#81e6a7", spark: "#daffe8" },
+  { core: "#ffffff", glow: "#ffbf65", spark: "#ffe5b9" },
+  { core: "#ffffff", glow: "#ba9cff", spark: "#e6dbff" },
+  { core: "#ffffff", glow: "#ff7979", spark: "#ffd7d7" },
+  { core: "#ffffff", glow: "#55e1d6", spark: "#bcfff5" },
+  { core: "#ffffff", glow: "#e6ed72", spark: "#f8ffbd" },
+  { core: "#ffffff", glow: "#94a6ff", spark: "#dbe2ff" },
+  { core: "#ffffff", glow: "#ffab8c", spark: "#ffdfd3" },
 ];
 
-export function createBlade(slot = 0, tuning = {}) {
+export function createBlade(slot = 0, tuning = {}, inkColor = "#ffd873") {
   const colors = BLADE_COLORS[slot % BLADE_COLORS.length];
   const { leadMs, maxPredictS, maxPredictDist, smoothTauMs } = { ...FEEL, ...tuning };
 
@@ -201,7 +209,7 @@ export function createBlade(slot = 0, tuning = {}) {
       // The stroke so far, drawn under everything else. Without this the player
       // is drawing blind - they can see where the tip IS but not the shape they
       // have made, which is the one thing they need to judge a cast.
-      if (casting && stroke && stroke.length > 1) drawCastPath(ctx, stroke, W, H, colors);
+      if (casting && stroke && stroke.length > 1) drawCastPath(ctx, stroke, W, H, inkColor);
 
       if (!seen || trail.length < 2) {
         if (seen) drawHead(ctx, pos.x * W, pos.y * H, colors, 1, casting);
@@ -242,12 +250,12 @@ export function createBlade(slot = 0, tuning = {}) {
 
 // The ink of a cast in progress: the whole held stroke, in a steady gold that
 // reads as "this is being written down" rather than the wand's own colour.
-function drawCastPath(ctx, stroke, W, H, colors) {
+function drawCastPath(ctx, stroke, W, H, inkColor) {
   ctx.save();
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
-  ctx.strokeStyle = "#ffd873";
-  ctx.shadowColor = "#ffb02e";
+  ctx.strokeStyle = inkColor;
+  ctx.shadowColor = inkColor;
   ctx.shadowBlur = Math.max(10, H * 0.02);
   ctx.lineWidth = Math.max(3, H * 0.006);
   ctx.globalAlpha = 0.72;

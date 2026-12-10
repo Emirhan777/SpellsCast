@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, Share, StyleSheet, Text, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
-import { randomUUID } from 'expo-crypto';
-import { GAME_URL } from './protocol';
+import { manualServerAddress } from './protocol';
+import { allowRoomNetwork } from './local-network';
 import { reserveScreen, type Launch } from './launch';
 
 function Action({ title, onPress, disabled = false, primary = false, testID }: { title: string; onPress: () => void; disabled?: boolean; primary?: boolean; testID?: string }) {
@@ -12,7 +12,9 @@ function Action({ title, onPress, disabled = false, primary = false, testID }: {
   </Pressable>;
 }
 
-export default function StartGame({ foreground, onDevice, onConnect, onJoin, onBack }: { foreground: boolean; onDevice: () => void; onConnect: (code: string) => void; onJoin: () => void; onBack: () => void }) {
+export default function StartGame({ serverText, serverField, foreground, onDevice, onConnect, onJoin, onBack }: { serverText: string; serverField: React.ReactNode; foreground: boolean; onDevice: () => void; onConnect: (code: string) => void; onJoin: () => void; onBack: () => void }) {
+  let website = '';
+  try { website = manualServerAddress(serverText); } catch { /* The address is still being entered. */ }
   const [ticket, setTicket] = useState<Launch | null>(null);
   const [busy, setBusy] = useState(false);
   const [ready, setReady] = useState(false);
@@ -41,7 +43,7 @@ export default function StartGame({ foreground, onDevice, onConnect, onJoin, onB
   useEffect(() => {
     if (!ready || !foreground || !ticket || connecting.current) return;
     connecting.current = true;
-    onConnect(ticket.code);
+    onConnect(new URL('play.html?room=' + ticket.code, ticket.url).href);
   }, [ready, foreground, ticket, onConnect]);
 
   async function prepare() {
@@ -52,7 +54,10 @@ export default function StartGame({ foreground, onDevice, onConnect, onJoin, onB
     const timeout = setTimeout(() => { abort.abort(); setBusy(false); setError('Could not create a link. Check your internet and try again.'); }, 15000);
     abort.signal.addEventListener('abort', () => clearTimeout(timeout), { once: true });
     try {
-      const next = await reserveScreen(randomUUID().replace(/-/g, ''), abort.signal);
+      const server = manualServerAddress(serverText);
+      await allowRoomNetwork(server);
+      if (abort.signal.aborted) return;
+      const next = await reserveScreen(abort.signal, server);
       if (abort.signal.aborted) { void next.cancel().catch(() => {}); return; }
       currentTicket.current = next; setTicket(next);
     } catch (e) { if (!abort.signal.aborted) setError((e as Error).message); }
@@ -86,6 +91,7 @@ export default function StartGame({ foreground, onDevice, onConnect, onJoin, onB
 
     <View style={styles.card}>
       <Text accessibilityRole="header" style={styles.heading}>Send to a computer</Text>
+      {serverField}
       <Text style={styles.description}>Send a game link by Messages, email, or AirDrop to a nearby Mac. Open it on the other device, then choose Open game on this screen.</Text>
       {!ticket ? <Action title={busy ? 'Creating your link…' : 'Create a game link'} primary disabled={busy} onPress={() => { void prepare(); }} testID="create-game-link" /> : <>
         <Text style={styles.status} accessibilityLiveRegion="polite">{ready ? 'Screen found. Connecting…' : 'Waiting for your screen…'}</Text>
@@ -101,9 +107,9 @@ export default function StartGame({ foreground, onDevice, onConnect, onJoin, onB
     <View style={styles.card}>
       <Text accessibilityRole="header" style={styles.heading}>Open the website yourself</Text>
       <Text style={styles.description}>Type this address in a computer or TV browser, then join by scanning the game QR.</Text>
-      <Text selectable testID="game-website" style={styles.address}>{GAME_URL.replace('https://', '')}</Text>
-      <Action title="Copy website address" onPress={() => { void copy(GAME_URL); }} />
-      <Action title="Share website address" onPress={() => { void share(GAME_URL); }} />
+      <Text selectable testID="game-website" style={styles.address}>{website || 'Enter the game server above.'}</Text>
+      <Action title="Copy website address" disabled={!website} onPress={() => { void copy(website); }} />
+      <Action title="Share website address" disabled={!website} onPress={() => { void share(website); }} />
       <Action title="The game is open — join it" primary onPress={onJoin} />
     </View>
 

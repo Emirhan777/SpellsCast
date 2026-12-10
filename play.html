@@ -5,29 +5,6 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
   <meta name="theme-color" content="#07060f" />
   <title>SpellsCast — Your Wand</title>
-  <script>
-    // GitHub Pages lets a browser reuse its copy of each file for ten minutes,
-    // and a normal refresh only re-checks the page itself, not the game's
-    // JavaScript. So straight after a fix is pushed, a refresh can still run the
-    // old code. Tagging each module with a token that changes on every load
-    // makes a refresh always run the latest version. It has to be an import map
-    // added before any module loads, so that the files the modules import from
-    // each other are tagged too.
-    (() => {
-      const v = Date.now().toString(36);
-      const files = ["game/engine.js", "game/audio.js", "game/blade.js", "game/spells.js",
-        "game/targets.js", "game/net.js", "game/match.js", "game/wand-stream.js", "game/tilt.js", "firebase-config.js"];
-      const imports = {};
-      for (const f of files) {
-        const url = new URL(f, document.baseURI).href;
-        imports[url] = url + "?v=" + v;
-      }
-      const map = document.createElement("script");
-      map.type = "importmap";
-      map.textContent = JSON.stringify({ imports });
-      document.currentScript.after(map);
-    })();
-  </script>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     :root {
@@ -140,8 +117,8 @@
     <p class="muted">Point your phone at the screen like a wand. <b>Hold the cast button</b> and draw the rune the target is wearing.</p>
     <button id="playBtn">PLAY</button>
     <p class="muted" id="introNote">room <b id="roomText">—</b></p>
-    <a id="nativeAppLink" hidden style="color:#bfa6e6;font-size:13px">Have the iOS app? Open in SpellsCast</a>
-    <button class="act" id="inviteIntro" hidden>Invite second player</button>
+    <a id="nativeAppLink" hidden style="color:#bfa6e6;font-size:13px">Open in the SpellsCast app</a>
+    <button class="act" id="inviteIntro" hidden>Invite players</button>
     <p class="muted" id="inviteIntroNotice" role="status" hidden></p>
   </div>
 
@@ -172,7 +149,7 @@
         <button class="act primary" id="againBtn">Play again</button>
       </div>
       <div id="conn"><span class="dot"></span><span id="connText">connecting…</span></div>
-      <button class="act" id="invitePlayer" hidden>Invite second player</button>
+      <button class="act" id="invitePlayer" hidden>Invite players</button>
       <p class="muted" id="inviteNotice" role="status" hidden></p>
     </div>
   </div>
@@ -203,7 +180,7 @@
     let ctrl = null;
     let mode = null;            // "tilt" | "touch"
     let lastStatus = null;
-    let latestHud = {}, castMsgTimer = 0;
+    let latestHud = {}, castMsgTimer = 0, lastCast = 0;
     let sharingInvite = false;
     let wakeLock = null;
 
@@ -265,8 +242,9 @@
           $('scoreLabel').textContent = duel ? `WIZARD ${hud.wizardNumber} · YOUR SCORE` : 'SCORE';
           $('hudLives').style.display = duel ? 'none' : 'flex';
           $('duelInfo').hidden = !duel;
-          $('duelInfo').textContent = `Opponent: ${hud.opponentScore ?? 0} · ${hud.timeLeft ?? 0}s left`;
-          if (hud.spell && hud.status !== 'over') showCast(hud.spell, hud.castOk, hud.combo);
+          $('duelInfo').textContent = hud.rank ? `Rank ${hud.rank} of ${hud.rankCount} · ${hud.timeLeft ?? 0}s left` : 'Ready for the next round';
+          if (hud.spell && hud.lastCast !== lastCast && hud.status !== 'over') showCast(hud.spell, hud.castOk, hud.combo);
+          lastCast = hud.lastCast;
           if (duel && ['lobby', 'over'].includes(hud.status)) paintStatus(hud.status);
         },
         onStatus(status) {
@@ -274,7 +252,7 @@
           renderInvite();
           paintStatus(status);
         },
-        onClosed() { ctrl?.destroy(); ctrl = null; renderInvite(); fail("The big screen closed the game."); },
+        onClosed(reason) { ctrl?.destroy(); ctrl = null; renderInvite(); fail(reason); },
       });
       renderInvite();
       setConn(true, "connected to room " + code);
@@ -282,7 +260,7 @@
       playBtn.style.filter = "";
       playBtn.textContent = "PLAY";
       const nativeLink = $("nativeAppLink");
-      nativeLink.href = "spellscast://join?room=" + encodeURIComponent(code);
+      nativeLink.href = "spellscast://join?room=" + encodeURIComponent(new URL("play.html?room=" + code, location.href).href);
       nativeLink.hidden = false;
       nativeLink.onclick = () => {
         ctrl?.destroy(); ctrl = null;
@@ -300,16 +278,16 @@
 
     function renderInvite() {
       const idle = ['lobby', 'over'].includes(latestHud.status || lastStatus);
-      const full = (latestHud.playerCount ?? (latestHud.matchReady ? 2 : 1)) >= 2;
+      const full = latestHud.playerCount >= latestHud.capacity;
       for (const id of ['inviteIntro', 'invitePlayer']) {
         $(id).hidden = !ctrl || !idle;
         $(id).disabled = full || sharingInvite;
-        $(id).textContent = full ? 'Both players connected' : 'Invite second player';
+        $(id).textContent = full ? 'Room full' : 'Invite players';
       }
       if (!ctrl || !idle || full) for (const id of ['inviteIntroNotice', 'inviteNotice']) $(id).hidden = true;
     }
     async function invitePlayer() {
-      if (!ctrl || sharingInvite || (latestHud.playerCount ?? 0) >= 2 || !['lobby', 'over'].includes(latestHud.status || lastStatus)) return;
+      if (!ctrl || sharingInvite || latestHud.playerCount >= latestHud.capacity || !['lobby', 'over'].includes(latestHud.status || lastStatus)) return;
       endCast(); ctrl.sendCmd('invite');
       sharingInvite = true; renderInvite();
       try {
@@ -356,18 +334,18 @@
       const over = status === "over";
       const idle = over || status === "lobby" || status == null;
       $("againBtn").style.display = idle ? "block" : "none";
-      $("againBtn").textContent = over ? 'Rematch' : latestHud.mode === 'duel' ? 'Start duel' : 'Start';
+      $("againBtn").textContent = over ? 'Rematch' : latestHud.mode === 'duel' ? 'Start match' : 'Start';
       $('againBtn').disabled = latestHud.mode === 'duel' && !latestHud.matchReady;
       $("castMsg").style.color = "";
       if (over) {
         $("castMsg").textContent = latestHud.mode === 'duel' ? latestHud.result || 'Match finished' : 'Wand down';
-        $("castSub").textContent = latestHud.mode === 'duel' ? 'Tap Rematch for another duel.' : 'Cast any spell to play again.';
+        $("castSub").textContent = latestHud.mode === 'duel' ? 'Tap Rematch for another match.' : 'Cast any spell to play again.';
       } else if (status === "playing") {
         $("castMsg").textContent = "Cast!";
         $("castSub").textContent = mode === "touch" ? "Drag to draw the rune." : "Hold, draw the rune, release.";
       } else {
         $("castMsg").textContent = "Ready";
-        $("castSub").textContent = latestHud.mode === 'duel' ? latestHud.matchReady ? 'Both wizards ready. Tap Start duel.' : 'Waiting for the second wizard to join.' : 'Cast any spell to begin.';
+        $("castSub").textContent = latestHud.mode === 'duel' ? latestHud.matchReady ? 'Tap Start match when everyone is ready.' : 'One more wizard needed to start.' : 'Cast any spell to begin.';
       }
     }
     paintStatus(null);

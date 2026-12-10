@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { claimPlayerSlot, controllerHud, duelResult } from '../game/match.js';
+import { controllerHud, duelResult } from '../game/match.js';
 
 let clock = 0, frames = [];
 const gradient = { addColorStop() {} };
@@ -48,7 +48,7 @@ assert.equal(hud.wizards[1].score, 1, 'first arrival earns exactly one point');
 assert.equal(hud.wizards[0].score, 0, 'second wizard cannot claim the same target');
 assert.equal(game.score, 1);
 assert.equal(controllerHud(hud, 'b', 1).score, 1);
-assert.equal(controllerHud(hud, 'a', 0).opponentScore, 1);
+assert.equal(controllerHud(hud, 'a', 0).rank, 2);
 const lives = game.lives;
 tick(1100);
 assert.equal(game.lives, lives, 'misses cannot end a timed duel early');
@@ -76,10 +76,7 @@ assert.equal(hud.matchReady, false);
 game.addPlayer('c', 1); assert.equal(game.start(), true, 'replacement wizard can start a fresh match');
 
 assert.equal(duelResult([{slot:0,score:3},{slot:1,score:1}]).winnerSlot, 0);
-const first = claimPlayerSlot(null, 'a');
-const second = claimPlayerSlot(first, 'b');
-assert.equal(second.b.slot, 1); assert.equal(claimPlayerSlot(second, 'c'), undefined);
-const personal = controllerHud({mode:'duel',wizards:second,castPid:'b',spell:'Expel'},'a',0);
+const personal = controllerHud({mode:'duel',wizards:hud.wizards,castPid:'b',spell:'Expel'},'a',0);
 assert.equal(personal.spell, '', 'another wizard cast cannot trigger your feedback');
 game.lobby(); game.configureMatch('solo', 60); game.start();
 game.setPaused(true); tick(250);

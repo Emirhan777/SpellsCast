@@ -1,32 +1,55 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { parseRoom, claimPlayer } from '../src/protocol';
+import { manualServerAddress, parseRoom, roomAddress, GAME_URL } from '../src/protocol';
+import { controllerHud } from '../../game/match.js';
 import { createTracker } from '../../game/tilt.js';
 import { SPELLS, recognize } from '../../game/spells.js';
 import { createBlade } from '../../game/blade.js';
 import { playerInvite } from '../../game/invite.js';
 
 test('desktop QR, manual code and native deep links identify the same room', () => {
- for (const input of ['123456',' 123456 ', 'https://emirhan777.github.io/SpellsCast/play.html?room=123456', 'spellscast://join?room=123456']) assert.equal(parseRoom(input),'123456');
+ for (const input of ['123456',' 123456 ', GAME_URL + "play.html?room=123456", 'spellscast://join?room=123456']) assert.equal(parseRoom(input),'123456');
 });
 test('unrelated QR codes and ambiguous or invalid room IDs are rejected', () => {
  for (const input of ['', '12345','1234567','abcdef','https://example.com/?room=123456','https://emirhan777.github.io.evil.example/SpellsCast/play.html?room=123456','https://emirhan777.github.io/SpellsCast/play.html?room=123456&room=654321','spellscast://other?room=123456']) assert.throws(()=>parseRoom(input));
 });
+test('manual joins use the typed server and keep the selected port', () => {
+  for (const address of ['172.20.10.2', '172.20.10.2:3000', 'http://172.20.10.2:3000/index.html']) {
+    assert.deepEqual(roomAddress('012345', manualServerAddress(address)), {code: '012345', baseUrl: 'http://172.20.10.2:3000/'});
+  }
+  assert.equal(manualServerAddress('10.0.0.2:80'), 'http://10.0.0.2/');
+  assert.equal(manualServerAddress('https://game.example:8443/'), 'https://game.example:8443/');
+  for (const input of ['', 'http://game.example/', 'http://u@172.20.10.2', 'file:///tmp', 'ws://192.168.10.1']) {
+    assert.throws(() => manualServerAddress(input));
+  }
+});
+test('a scanned Java room uses the server printed in that QR, including a different classroom network', () => {
+ for (const baseUrl of ['http://10.20.0.8:3000/', 'http://172.19.3.9:8000/', 'http://192.168.44.3:3000/', 'https://game.example.org/']) {
+   assert.deepEqual(roomAddress(baseUrl + 'play.html?room=000123'), { code: '000123', baseUrl });
+   assert.deepEqual(roomAddress('000123', baseUrl), { code: '000123', baseUrl });
+ }
+ for (const base of ['http://public.example/', 'http://192.168.1.5.example/', 'http://172.32.0.1/', 'http://user@10.0.0.2/']) {
+   assert.throws(() => roomAddress(base + 'play.html?room=000123'));
+ }
+});
 test('player invites preserve the room across browser and app without forwarding screen launch tokens', () => {
- const invite = playerInvite('012345');
- assert.equal(invite.url, 'https://emirhan777.github.io/SpellsCast/play.html?room=012345');
+ const invite = playerInvite('012345', GAME_URL);
+ assert.equal(invite.url, GAME_URL + "play.html?room=012345");
  assert.equal(parseRoom(invite.url), '012345');
  const local = playerInvite('012345', 'http://localhost:3000/index.html?mouse=1#launch=secret');
  assert.equal(local.url, 'http://localhost:3000/play.html?room=012345');
  assert.equal(parseRoom(local.url), '012345');
  for (const invalid of ['', '12345', '1234567', '123456&room=654321']) assert.throws(() => playerInvite(invalid));
 });
-test('slot claims preserve players, fill gaps, and reject a third wand', () => {
- const first=claimPlayer(null,'a')!; assert.equal(first.a.slot,0);
- const second=claimPlayer(first,'b')!; assert.equal(second.b.slot,1); assert.deepEqual(second.a, first.a);
- assert.equal(claimPlayer(second,'c'),undefined);
- assert.equal(claimPlayer({b:{slot:1}},'c')!.c.slot,0);
- assert.deepEqual(claimPlayer(second,'a'),second);
+test('ten controllers see their own wizard number, score and shared rank for ties', () => {
+ const wizards = Array.from({length:10}, (_,slot) => ({pid:String(slot), slot, score:slot >= 8 ? 5 : 0}));
+ for (const wizard of wizards) {
+   const hud = controllerHud({mode:'duel',wizards},wizard.pid,wizard.slot);
+   assert.equal(hud.wizardNumber, wizard.slot + 1);
+   assert.equal(hud.score, wizard.score);
+   assert.equal(hud.rank, wizard.score ? 1 : 3);
+   assert.equal(hud.rankCount, 10);
+ }
 });
 test('native radians map to centered motion, correct directions and seamless yaw wrap', () => {
  const native = (yaw:number,pitch:number) => tracker.push(yaw*180/Math.PI,pitch*180/Math.PI)!;

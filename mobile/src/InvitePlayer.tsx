@@ -3,13 +3,13 @@ import { Modal, Platform, Pressable, Share, StyleSheet, Text, View } from 'react
 import * as Clipboard from 'expo-clipboard';
 import { playerInvite } from '../../game/invite';
 
-export default function InvitePlayer({ code, full, onInvite, onSharingChange }: {
-  code: string; full: boolean; onInvite: () => void; onSharingChange: (sharing: boolean) => void;
+export default function InvitePlayer({ code, baseUrl, full, onInvite, onSharingChange }: {
+  code: string; baseUrl: string; full: boolean; onInvite: () => void; onSharingChange: (sharing: boolean) => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [showCopy, setShowCopy] = useState(false);
-  const invite = playerInvite(code);
+  const invite = playerInvite(code, baseUrl);
 
   async function share() {
     if (busy || full) return;
@@ -31,7 +31,7 @@ export default function InvitePlayer({ code, full, onInvite, onSharingChange }: 
   async function copy() {
     try {
       const copied = await Clipboard.setStringAsync(invite.url);
-      setNotice(copied ? 'Invite link copied. Send it to the second player.' : 'Select the link below to copy it.');
+      setNotice(copied ? 'Invite link copied. Share it with your players.' : 'Select the link below to copy it.');
     } catch { setNotice('Select the link below to copy it.'); }
   }
 
@@ -39,11 +39,11 @@ export default function InvitePlayer({ code, full, onInvite, onSharingChange }: 
     <Pressable accessibilityRole="button" testID="invite-player-button" disabled={busy || full}
       onPress={() => { void share(); }}
       style={({ pressed }) => [styles.button, (pressed || busy || full) && { opacity: .55 }]}>
-      <Text style={styles.label}>{full ? 'Both players connected' : busy ? 'Opening invite…' : 'Invite second player'}</Text>
+      <Text style={styles.label}>{full ? 'Room full' : busy ? 'Opening invite…' : 'Invite players'}</Text>
     </Pressable>
     <Modal transparent visible={showCopy && !full} animationType="fade" onRequestClose={() => setShowCopy(false)}>
       <View style={styles.overlay}><View accessibilityViewIsModal style={styles.dialog}>
-        <Text accessibilityRole="header" style={styles.label}>Invite second player</Text>
+        <Text accessibilityRole="header" style={styles.label}>Invite players</Text>
         <Text accessibilityLiveRegion="polite" style={styles.note}>{notice}</Text>
         <Text selectable style={styles.note}>{invite.url}</Text>
         <Pressable accessibilityRole="button" onPress={() => { void copy(); }} style={styles.button}><Text style={styles.label}>Copy invite link</Text></Pressable>

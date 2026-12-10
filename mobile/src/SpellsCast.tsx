@@ -7,15 +7,18 @@ import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
 import { useKeepAwake } from 'expo-keep-awake';
 import { router, useLocalSearchParams } from 'expo-router';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import Svg, { Circle, Path, Polyline } from 'react-native-svg';
 import { SPELLS, recognize } from '../../game/spells';
 import { joinRoom, type Controller } from './controller';
-import { GAME_URL, parseRoom, type Hud, type Point } from './protocol';
+import { GAME_URL, manualServerAddress, roomAddress, type Hud, type Point, type RoomAddress } from './protocol';
+import { allowRoomNetwork } from './local-network';
 import { useWand } from './useWand';
 import StartGame from './StartGame';
 import InvitePlayer from './InvitePlayer';
 
 const GOLD = '#eed297', DIM = '#a79eb8';
+const SERVER_KEY = 'spellscast.lastGameServer';
 type Phase = 'home' | 'start' | 'joining' | 'ready' | 'playing' | 'practice';
 type Spell = typeof SPELLS[number];
 const haptic = () => { void Haptics.selectionAsync().catch(() => {}); };
@@ -55,6 +58,15 @@ export default function SpellsCast() {
   const params = useLocalSearchParams<{ room?: string }>();
   const [phase, setPhase] = useState<Phase>('home');
   const [code, setCode] = useState('');
+  const [serverInput, setServerInput] = useState<string | null>(null);
+  const serverText = serverInput ?? (process.env.EXPO_PUBLIC_GAME_URL || '');
+  useEffect(() => {
+    let active = true;
+    void AsyncStorage.getItem(SERVER_KEY).then(saved => {
+      if (active && saved) setServerInput(current => current ?? saved);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, []);
   const [showJoin, setShowJoin] = useState(false);
   const [error, setError] = useState('');
   const [scanner, setScanner] = useState(false);
@@ -71,6 +83,7 @@ export default function SpellsCast() {
   const [motionNote, setMotionNote] = useState('');
   const [padSide, setPadSide] = useState(200);
   const controller = useRef<Controller | null>(null);
+  const lastServer = useRef(GAME_URL);
   const attempt = useRef<AbortController | null>(null);
   const timeout = useRef<ReturnType<typeof setTimeout> | null>(null);
   const echoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -125,23 +138,30 @@ export default function SpellsCast() {
     release(true); setMode('touch'); setMotionNote('Motion is unavailable. Draw on the pad to cast.');
   }, [release]);
   const { enable: enableWand, center: centerWand } = useWand(foreground && phase === 'playing' && mode === 'tilt', receivePoint, unavailable);
-  const connect = useCallback(async (input: string) => {
-    let room: string;
-    try { room = parseRoom(input); } catch (e) { setError((e as Error).message); return; }
-    disconnect(); setScanner(false); setCode(room); setPhase('joining'); setError(''); setHud({}); setEcho(''); setTrace([]);
+  const connect = useCallback(async (input: string, server?: string) => {
+    let room: RoomAddress;
+    setScanner(false);
+    try { room = roomAddress(input, server === undefined ? lastServer.current : manualServerAddress(server)); }
+    catch (e) { setShowJoin(true); setError((e as Error).message); return; }
+    disconnect(); setCode(room.code); setError(''); setHud({}); setEcho(''); setTrace([]);
+    setServerInput(room.baseUrl);
+    const networkError = 'Could not reach ' + room.baseUrl + ' from this phone. Check the address on the game screen and use the same Wi-Fi or hotspot for a local game.';
     lastEcho.current = '';
     const abort = new AbortController(); attempt.current = abort;
     const current = () => alive.current && attempt.current === abort && !abort.signal.aborted;
-    timeout.current = setTimeout(() => {
-      if (!current()) return;
-      abort.abort(); setPhase('home'); setError('Could not reach the room. Check your connection and try again.');
-    }, 15000);
     try {
+      await allowRoomNetwork(room.baseUrl);
+      if (!current()) return;
+      setPhase('joining');
+      timeout.current = setTimeout(() => {
+        if (!current()) return;
+        abort.abort(); setPhase('home'); setShowJoin(true); setError(networkError);
+      }, 15000);
       const result = await joinRoom(room, {
         onHud(next) {
           if (!current()) return;
           setHud(next);
-          const key = `${next.score}:${next.spell}:${next.castOk}`;
+          const key = String(next.lastCast);
           if (next.spell && key !== lastEcho.current) {
             lastEcho.current = key;
             feedback(next.spell + (next.castOk === false ? ' · no target' : (next.combo || 0) > 1 ? ` · ×${next.combo}` : ' ✓'));
@@ -157,9 +177,16 @@ export default function SpellsCast() {
       }, abort.signal);
       if (!current()) { result.destroy(); return; }
       if (timeout.current) clearTimeout(timeout.current);
+      lastServer.current = room.baseUrl;
+      void AsyncStorage.setItem(SERVER_KEY, room.baseUrl).catch(() => {});
       controller.current = result; setPhase('ready'); haptic();
     } catch (e) {
-      if (current()) { setPhase('home'); setError((e as Error).message); abort.abort(); }
+      if (current()) {
+        const message = (e as Error).message;
+        setPhase('home'); setShowJoin(true);
+        setError(['Could not reach the SpellsCast Java server.', 'Java server did not respond.'].includes(message) ? networkError : message);
+        abort.abort();
+      }
     } finally { if (attempt.current === abort && timeout.current) clearTimeout(timeout.current); }
   }, [disconnect, feedback, release]);
 
@@ -215,8 +242,17 @@ export default function SpellsCast() {
   function scan(data: string) {
     if (scanLock.current) return;
     scanLock.current = true;
-    try { const room = parseRoom(data); void connect(room); }
-    catch (e) { setScanner(false); setError((e as Error).message); }
+    void connect(data);
+  }
+  function editServer(value: string) {
+    setError('');
+    try {
+      const room = roomAddress(value);
+      if (/^https?:\/\//i.test(value.trim())) {
+        setServerInput(room.baseUrl); setCode(room.code); return;
+      }
+    } catch { /* A plain server address has no room code to fill. */ }
+    setServerInput(value);
   }
   function touchPoint(event: GestureResponderEvent) {
     const { locationX, locationY } = event.nativeEvent;
@@ -236,7 +272,7 @@ export default function SpellsCast() {
   const lives = hud.lives ?? 3;
   const duel = !isPractice && hud.mode === 'duel';
   const invite = !isPractice && ['ready', 'playing'].includes(phase) && ['lobby', 'over'].includes(status)
-    ? <InvitePlayer code={code} full={(hud.playerCount ?? (hud.matchReady ? 2 : 1)) >= 2}
+    ? <InvitePlayer code={code} baseUrl={serverText} full={(hud.playerCount ?? 0) >= (hud.capacity ?? Infinity)}
         onInvite={() => { release(true); controller.current?.command('invite'); }}
         onSharingChange={sharing => {
           sharePending.current = sharing;
@@ -246,6 +282,13 @@ export default function SpellsCast() {
         }} /> : null;
   const castTitle = duel && status === 'over' ? hud.result || 'Match finished' : echo || (casting ? 'Weave your spell…' : isPractice ? SPELLS[practiceSpell].name : status === 'over' ? 'Wand down' : 'Ready to cast');
 
+  const serverField = <View style={{ gap: 6 }}>
+    <Text style={styles.small}>GAME SERVER</Text>
+    <TextInput testID="server-address" accessibilityLabel="Game server address" value={serverText} onChangeText={editServer}
+      placeholder="Address shown on the big screen" placeholderTextColor="#9a8fa7" keyboardType="url"
+      autoCapitalize="none" autoCorrect={false} style={styles.serverInput} />
+    <Text style={styles.instructions}>Enter the computer’s Wi-Fi address or paste its room link.</Text>
+  </View>;
   return <LinearGradient colors={['#21152f', '#0a0811', '#0a0811']} style={styles.root}>
     <StatusBar style="light" />
     {active && foreground && <Awake />}
@@ -255,7 +298,7 @@ export default function SpellsCast() {
         <View style={styles.wordmark}><Text style={styles.eyebrow}>SPELLSCAST</Text><Text style={styles.small}>YOUR POCKET WAND</Text></View>
         {phase !== 'start' && <View style={styles.hero}><Wand /><Text style={styles.title}>A little motion.{ '\n' }A little magic.</Text>
           <Text style={styles.description}>Play right here, or turn your iPhone into a wand for the big screen.</Text></View>}
-        {phase === 'start' && <StartGame foreground={foreground} onDevice={() => { disconnect(); router.push('/device-game'); }} onConnect={connect} onBack={() => setPhase('home')} onJoin={() => { setShowJoin(true); setPhase('home'); }} />}
+        {phase === 'start' && <StartGame serverText={serverText} serverField={serverField} foreground={foreground} onDevice={() => { disconnect(); router.push('/device-game'); }} onConnect={connect} onBack={() => setPhase('home')} onJoin={() => { setShowJoin(true); setPhase('home'); }} />}
         {phase === 'home' && <>
           <Button title="Play on this device" testID="play-device-button" onPress={() => { disconnect(); setError(''); router.push('/device-game'); }} />
           <Text style={styles.instructions}>Play the full game here. Mirror your screen to a TV if you like.</Text>
@@ -267,10 +310,11 @@ export default function SpellsCast() {
           <Button title="Scan the game QR" testID="scan-button" onPress={() => { void openScanner(); }} />
           <Text style={styles.instructions}>Open SpellsCast on a computer or TV, then scan its QR here.</Text>
           <View style={styles.divider}><View style={styles.rule} /><Text style={styles.small}>OR ENTER THE ROOM CODE</Text><View style={styles.rule} /></View>
+          {serverField}
           <View style={styles.codeRow}><TextInput testID="room-code" accessibilityLabel="Six-digit room code" value={code} onChangeText={setCode}
             placeholder="000000" placeholderTextColor="#665b78" keyboardType="number-pad" maxLength={6} style={styles.codeInput} returnKeyType="go"
-            onSubmitEditing={() => { if (/^\d{6}$/.test(code)) void connect(code); }} />
-            <View style={{ flex: 1 }}><Button title="Connect" testID="connect-button" disabled={!/^\d{6}$/.test(code)} onPress={() => { void connect(code); }} /></View></View>
+            onSubmitEditing={() => { if (/^\d{6}$/.test(code)) void connect(code, serverText); }} />
+            <View style={{ flex: 1 }}><Button title="Connect" testID="connect-button" disabled={!/^\d{6}$/.test(code)} onPress={() => { void connect(code, serverText); }} /></View></View>
           {permission && !permission.granted && !permission.canAskAgain && <Button title="Open camera settings" secondary onPress={() => { void Linking.openSettings(); }} />}
           </View>}
           {!!error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
@@ -294,7 +338,7 @@ export default function SpellsCast() {
       </ScrollView> : <View style={styles.controller}>
         <View style={styles.topRow}>
           <View><Text style={styles.small}>{isPractice ? 'SPELL PRACTICE' : duel ? `WIZARD ${hud.wizardNumber} · YOUR SCORE` : 'SCORE'}</Text><Text style={styles.score}>{isPractice ? `${practiceSpell + 1} / 4` : hud.score ?? 0}</Text>
-            {duel && <Text style={styles.small}>Opponent: {hud.opponentScore ?? 0} · {hud.timeLeft ?? 0}s left</Text>}</View>
+            {duel && <Text style={styles.small}>{hud.rank ? `Rank ${hud.rank} of ${hud.rankCount} · ${hud.timeLeft ?? 0}s left` : 'Ready for the next round'}</Text>}</View>
           <View style={styles.topRight}>{!isPractice && !duel && <Text accessibilityLabel={`${lives} lives remaining`} style={styles.hearts}>{[0, 1, 2].map(i => i < lives ? '●' : '○').join(' ')}</Text>}
             <Pressable accessibilityRole="button" onPress={leave} hitSlop={12}><Text style={styles.link}>{isPractice ? 'Done' : 'Leave room'}</Text></Pressable></View>
         </View>
@@ -322,7 +366,7 @@ export default function SpellsCast() {
           style={[styles.spellCard, compact && styles.compactSpellCard, isPractice && index === practiceSpell && styles.selectedCard]}><Rune spell={spell} size={34} /><Text style={[styles.spellName, { color: spell.color }]}>{spell.name}</Text><Text style={styles.spellMove}>{spell.move}</Text></Pressable>)}</View>
         {!isPractice && <View style={styles.controlRow}>
           <View style={{ flex: 1 }}><Button title={mode === 'tilt' ? 'Center wand' : 'Use motion'} secondary disabled={motionBusy} onPress={() => { release(true); if (mode === 'tilt') { centerWand(); feedback('Wand centered'); haptic(); } else void startTilt(); }} /></View>
-          <View style={{ flex: 1 }}><Button disabled={duel && status !== 'playing' && !hud.matchReady} title={status === 'playing' ? (mode === 'tilt' ? 'Use touch' : 'Leave room') : status === 'over' ? duel ? 'Rematch' : 'Play again' : duel ? 'Start duel' : 'Start game'}
+          <View style={{ flex: 1 }}><Button disabled={duel && status !== 'playing' && !hud.matchReady} title={status === 'playing' ? (mode === 'tilt' ? 'Use touch' : 'Leave room') : status === 'over' ? duel ? 'Rematch' : 'Play again' : duel ? 'Start match' : 'Start game'}
             secondary={status === 'playing'} onPress={() => { if (status === 'playing') { if (mode === 'tilt') { release(true); setMode('touch'); } else leave(); } else controller.current?.command('start'); }} /></View>
         </View>}
         <Text style={styles.connection}>{isPractice ? 'OFFLINE PRACTICE · no room needed' : `● ROOM ${code} · ${mode.toUpperCase()}`}</Text>
@@ -356,6 +400,7 @@ const styles = StyleSheet.create({
   secondary: { backgroundColor: '#211a2c', borderColor: '#42364f', borderWidth: 1 }, buttonText: { color: '#281b31', fontSize: 15, fontWeight: '800', textAlign: 'center' },
   instructions: { color: DIM, fontSize: 12, lineHeight: 18, textAlign: 'center' }, divider: { flexDirection: 'row', alignItems: 'center', gap: 12, marginVertical: 3 }, rule: { flex: 1, height: 1, backgroundColor: '#332a40' },
   codeRow: { flexDirection: 'row', gap: 12 }, codeInput: { flex: 1.2, minWidth: 0, width: 0, borderRadius: 14, borderWidth: 1, borderColor: '#493b58', color: '#fff', backgroundColor: '#16101f', fontSize: 24, letterSpacing: 5, textAlign: 'center', minHeight: 54, paddingHorizontal: 10 },
+  serverInput: { borderRadius: 12, borderWidth: 1, borderColor: '#493b58', color: '#fff', backgroundColor: '#16101f', minHeight: 48, paddingHorizontal: 12, fontSize: 16 },
   error: { color: '#ffacb0', backgroundColor: '#341820', padding: 14, borderRadius: 12, fontSize: 13, lineHeight: 20 },
   card: { padding: 22, borderRadius: 22, borderWidth: 1, borderColor: '#493956', backgroundColor: '#1c1427', gap: 18 }, cardTitle: { color: '#fff', fontWeight: '700', textAlign: 'center', fontSize: 21 }, live: { color: '#94ddba', textAlign: 'center', fontSize: 11, letterSpacing: 1 },
   footer: { flexDirection: 'row', gap: 24, justifyContent: 'center', paddingVertical: 14 }, link: { color: '#bdb0d2', fontSize: 12, paddingVertical: 6 },

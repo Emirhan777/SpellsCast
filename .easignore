@@ -32,3 +32,5 @@ __pycache__/
 # Store media and browser music are not inputs to the native app build.
 /mobile/store-assets/
 /assets/music/
+
+/server/

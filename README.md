@@ -6,19 +6,20 @@ a rune in the air**, and let go — draw the right one and the spell fires.
 
 No app to install, no account, no name to type. Scan and cast.
 
-**Play it:** open **https://emirhan777.github.io/SpellsCast/** on a computer or TV, then scan the QR code with your phone.
+Start the Java server as described below. Open its address on the shared screen and scan the room QR with 2–10 phones.
 
 **Sound:** click once anywhere on the big screen when it opens. Browsers keep a page silent until someone clicks on it, and all the sound plays on the big screen while you play from the phone, so a prompt at the top asks for that click.
 
 ```
- 📱 play.html (phone, points + casts) ──wand coords + thumb──▶ 🔥 Firebase RTDB ◀──listen── 🖥️ index.html (big screen)
+Up to 10 phones      →  Java room (recognize, claim, score)  →  shared screen
+                                └── personal scores over WebSocket → phones
 ```
 
 ## iPhone app
 
 The native Expo controller lives in [`mobile/`](mobile/README.md). It scans the
 same game QR, supports motion and touch casting, and includes offline spell
-practice. From `mobile/`, run `npm install` then `npx expo start --go --tunnel`
+practice. Set EXPO_PUBLIC_GAME_URL to the same server URL shown on the big screen. From `mobile/`, run `npm install` then `npx expo start --go --tunnel`
 to display the Expo Go preview QR. Scan that to open the app, then use the
 app's scanner to scan the separate game QR on your big screen.
 
@@ -26,14 +27,9 @@ app's scanner to scan the separate game QR on your big screen.
 [Privacy](https://emirhan777.github.io/SpellsCast/privacy.html) ·
 [App Store release preparation](mobile/APP-STORE.md)
 
-## Invite a second wizard
+## Invite players
 
-Connect the first phone, then tap **Invite second player** on its controls or
-the game screen. Share the current room's link with your friend. This selects
-**Wizard duel**; when the second phone connects, tap **Start duel**. Browsers
-without a share sheet offer a copyable link. Keep the game screen open for the
-whole match. Each room accepts two players, and invitations are available
-between rounds.
+Open the game on the shared screen. Everyone scans the same room QR. Choose **Invite players** to share a controller link, or select **Join room** during a round to show the QR again. Players can join until all ten wand slots are occupied.
 
 ## The spells
 
@@ -58,53 +54,37 @@ is playing — there is nothing to memorise before you start.
 
 ---
 
-## Run it
+## Run the Java server
 
-```bash
-npm start
+Install JDK 21 and run the Maven wrapper from the repository root. The first build downloads its dependencies.
+
+```sh
+./server/mvnw -f server/pom.xml compile exec:java
 ```
 
-Then open **http://localhost:3000/?mouse=1** — the big screen gets its own mouse
-wand, and **holding the mouse button** is the cast pad. The whole game is
-playable with no phone at all, which is the fastest loop while you are building.
+Open http://localhost:3000/ on the server computer. For a classroom demo, open the computer’s LAN address on the display (for example, `http://192.168.1.4:3000/`). The QR uses the address open on the display. Phones must be able to reach that address. Touch works over LAN HTTP. For browser motion controls, use HTTPS with WebSocket forwarding, for example `npm run tunnel`, and open the resulting HTTPS address on the display. The Java process serves the QR image locally.
 
-If port 3000 is busy, `PORT=3001 npm start` (and point the tunnel at the same
-port).
+Set `PORT` to change the listener. With Node installed, `npm start` runs the same Java entry point. The optional `/?mouse=1` page runs the original offline practice engine. The online mode defaults to a timed free-for-all for 2–10 players and also supports Classic.
 
-### On a real phone
+For a self-contained server and web assets, run `./server/mvnw -f server/pom.xml package`. Start it with `java -jar server/target/spellscast.jar` on any computer with Java 21.
 
-Motion sensors only work over **https**, so a plain `http://192.168.…` address
-will not do — iOS silently sends no motion data at all. Two terminals:
+### Server concurrency
 
-```bash
-npm start          # terminal 1 — serves the game
-npm run tunnel     # terminal 2 — puts it on a public https address
-```
+Jetty handles independent WebSocket connections on worker threads. The room registry is a ConcurrentHashMap. Each Room has its own Java monitor. Joining, recognizing a released stroke, selecting and removing a target, and awarding a point all run under that room's monitor. Competing casts follow the order the server processes them. A slow client cannot hold the scoring lock while its scoreboard is being sent.
 
-Terminal 2 prints a URL like `https://something.trycloudflare.com`. **Open that
-URL on your computer**, not localhost — the QR is built from whatever address the
-page is served from. Then scan it with your phone.
-
-`npm run tunnel` forces cloudflared's HTTP/2 transport, because many university
-and corporate networks drop the outbound UDP its default QUIC transport needs.
-If you ever see it loop on `Failed to dial a quic connection`, that is why.
+A scheduled thread pool advances rooms independently using a monotonic clock. Both input processing and scheduled ticks check the deadline. The display renders snapshots and reconnects to the same room when its tab refreshes. Each room admits up to ten controllers under its monitor and assigns the lowest available wizard number. A competitive round returns to the lobby if fewer than two players remain. Empty rooms expire after ten minutes. The server keeps matches in memory.
 
 ### Tests
 
-```bash
-npm test           # everything
-npm run test:tilt   # wand stability against a smooth swing
-npm run test:spell  # can the recogniser tell the runes apart?
-npm run test:engine # does a cast survive the wand, the wire and the lag budget?
-npm run test:net    # relay round trip + security rules — hits the real database
+```sh
+./server/mvnw -f server/pom.xml test
+node tools/net-test.mjs                 # with the Java server running, Node 22+
+npm test                               # offline game tests and Java unit tests
 ```
 
-Only `test:net` touches the network. The other three are pure geometry and a
-stubbed browser, so they run anywhere, instantly.
+The Java tests use competing workers for admissions and same-target releases, with a controlled clock for deadline and rematch checks. The network test uses ten WebSocket controllers, a live timer and the four-rune browser spellbook. Set `GAME_URL` when testing a server on another port.
 
----
-
-## How casting works
+## How the offline engine works
 
 Three problems sit between a waving phone and a spell. All three are solved here,
 and the tests exist because all three are easy to break.
@@ -247,7 +227,7 @@ public domain. See [MUSIC-LICENSES.md](MUSIC-LICENSES.md) for exact sources.
 
 | File | What it does |
 |------|--------------|
-| `game/net.js` | Rooms, join codes, the Firebase relay. **The only file that imports Firebase.** |
+| `game/net.js` | WebSocket client for the Java multiplayer server. |
 | `game/audio.js` | Sound: spell effects synthesised in code, plus eight selectable classical recordings. |
 | `game/tilt.js` | Phone orientation → a point on screen: PenDraw's mapping and gains. |
 | `game/blade.js` | Easing, the trailing ribbon, and stroke capture. |
@@ -270,88 +250,26 @@ sit at least `0.1` past `ACCEPT_DIST` from every existing one, or the two will
 trade casts. `createRecognizer()` exists so you can hold several candidate
 spellbooks at once and measure them against each other before committing.
 
-### The seam
+### Online game implementation
 
-`engine.js` knows nothing about Firebase. It is fed positions and reports back:
+- `server/src/main/java/spellscast/Server.java` serves the game, accepts rooms and connections, and publishes match snapshots.
+- `Room.java` owns players, targets, match time and the scoring critical section.
+- `Runes.java` classifies the ordered coordinates between press and release using 64 points, uniform scaling and a bounded rotation search. Update the Java templates alongside the browser spellbook when adding a rune.
+- `game/net.js` is the WebSocket client shared by the browser and Expo controller. `game/remote-display.js` renders server snapshots on the shared screen.
 
-```js
-const game = createGame(canvas, { onHud, onState, onCast });
-game.addPlayer(pid, slot);                     // a phone connected
-game.input(pid, { x, y, vx, vy, cast });       // a sample off the wire
-game.inputLocal(pid, x, y, cast);              // a local sample (mouse)
-game.start(); game.lobby();
-```
+## Multiplayer rules
 
-`cast` is the thumb. Everything else is unchanged from the platform this was
-built on.
+Choose **Wizard free-for-all** and a round length of 60, 90, 120 or 180 seconds. **Start match** becomes available at two connected players. Up to ten can play at once, each with a numbered wand, a distinct color and an individual score.
 
----
+Everyone races for the same targets. The first matching cast the server processes claims the target and earns one point. At the deadline, the highest score wins. Players tied at the top share first place. The display shows the standings and each phone shows its own rank.
 
-## First things to change
+Joining mid-round starts a wizard at zero, with the remaining time on the clock. Leaving forfeits that wizard's standing and frees the slot. Other players keep their scores and time while at least two remain. **Rematch** resets scores for everyone currently connected.
 
-1. **`GAME_ID` in `game/net.js`** is `"spells"`. Every room is stamped with it and
-   controllers refuse rooms belonging to another game, so this project cannot
-   collide with anything else sharing the database. It is the only place the name
-   lives.
-
-2. **`firebase-config.js` still points at a shared database.** It works today
-   with zero setup, but you are sharing a free-tier quota with two other
-   projects. Make your own when convenient: Firebase console → new project →
-   Realtime Database → paste the config here → publish `firebase-rules.json` to
-   it. Nothing else changes.
-
-3. **`localStorage` key** is `spells.best`. That is the only one.
-
----
-
-## Data model
-
-Everything lives under `rooms/{6-digit code}`:
-
-```
-game:          GAME_ID                      # "spells"
-status:        "lobby" | "playing" | "over"
-players/{pid}: { joinedAt, slot }           # slot 0|1 -> wand colour
-input/{pid}:   { x, y, vx, vy, c, t }       # set() ~50Hz, overwritten, never grows
-cmd/{pid}:     { type, at }                 # "start" | "again" | "center"
-hud:           { score, best, lives, combo, status, spell, castOk }
-```
-
-`c` is the cast button: 1 while the thumb is down. It rides on the same node as
-the position rather than travelling as its own message, because the screen has to
-know exactly *where* the wand was when the stroke opened and closed — a separate
-message would arrive out of step and clip the ends off every gesture.
-
-The wand is a cursor, not a log: one node per player, overwritten forever, so an
-hour-long session costs the same as a one-minute one.
-
-The room deletes itself when the big screen closes (`onDisconnect`), and each
-phone removes its own nodes when it disconnects. Nothing here ever enumerates or
-garbage-collects `rooms/`, because other projects live in that tree too.
-
-## Two players
-
-Choose **Wizard duel · 2 players** on the big screen, select a match length
-(60, 90, 120 or 180 seconds), and scan the same QR on both phones. Wizard 1 has
-a blue wand; Wizard 2 has a pink wand. Both must connect before **Start duel**
-becomes available. The phones can also start the duel after both have joined.
-
-After the countdown, the first correct cast received by the host claims its
-target and earns **one point** for that wizard. A claimed target cannot award a
-second point. Each wizard has a separate score; misses do not remove lives, so
-the duel lasts until the timer expires. Highest score wins; equal scores draw.
-The timer follows elapsed time even if the screen tab is backgrounded. Choose
-**Rematch** to reset both scores. A wizard disconnecting cancels the current
-duel, and both must be connected again before a fresh match can begin.
-
-**Classic** keeps the original shared score and three-life game. Browser and
-native controllers share the same atomic slot claims and duel HUD formatting.
+**Classic** keeps the shared score and three-life rules and can start with one player.
 
 ## Deploy
 
-Push to GitHub → **Settings → Pages → deploy from the repo root**. Pages is
-https, so the wand works there with nothing running locally — no `npm start`, no
-tunnel.
+Run the Java process on a host that supports long-lived WebSocket connections. Route the website, /api and /ws to that same process through an HTTPS reverse proxy. GitHub Pages can host static files, but the online game needs the running JVM.
 
 ---
 

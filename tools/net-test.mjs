@@ -1,89 +1,58 @@
-// End-to-end check of the relay the wand rides on.  npm test
-//
-// It talks to the Realtime Database over its REST API using the built-in fetch,
-// so it runs from a clean checkout with nothing installed - and it exercises the
-// exact paths and the exact security rules the browser does.
-//
-// It asserts the three things that would silently break the game:
-//   1. a room can be created under rooms/{6 digits}
-//   2. input/{pid} can be OVERWRITTEN in place (the wand is a cursor, not a log)
-//   3. firebase-rules.json still refuses writes outside rooms/
-
-import { readFile } from "node:fs/promises";
-import { firebaseConfig } from "../firebase-config.js";
-
-// Read GAME_ID out of the source rather than importing game/net.js, which pulls
-// the Firebase SDK over https - a network import Node will not do.
-const netSrc = await readFile(new URL("../game/net.js", import.meta.url), "utf8");
-const GAME_ID = netSrc.match(/GAME_ID\s*=\s*"([^"]+)"/)[1];
-
-const BASE = firebaseConfig.databaseURL.replace(/\/$/, "");
-const code = String(Math.floor(100000 + Math.random() * 900000));
-const pid = "test_" + Math.random().toString(36).slice(2, 8);
-
-const url = (path) => `${BASE}/${path}.json`;
-const put = (path, body) => fetch(url(path), { method: "PUT", body: JSON.stringify(body) });
-const get = (path) => fetch(url(path)).then((r) => r.json());
-const del = (path) => fetch(url(path), { method: "DELETE" });
-
-let failures = 0;
-function check(name, ok, detail = "") {
-  console.log((ok ? "  PASS  " : "  FAIL  ") + name + (detail ? "  " + detail : ""));
-  if (!ok) failures++;
+// Integration against a running Java server: real controllers, sockets and clock.
+import assert from 'node:assert/strict';
+import { setTimeout as wait } from 'node:timers/promises';
+import { createController } from '../game/net.js';
+import { SPELLS } from '../game/spells.js';
+const base = new URL(process.env.GAME_URL || 'http://localhost:3000/');
+const ticket = await (await fetch(new URL('api/rooms',base),{method:'POST'})).json();
+const url = new URL('ws/'+ticket.code+'/display',base);
+url.protocol=base.protocol==='https:'?'wss:':'ws:';
+url.searchParams.set('key',ticket.key);
+const screen=new WebSocket(url);
+const clients=[];
+let frame;
+screen.onmessage=e=>{ const msg=JSON.parse(e.data); if(msg.frame) frame=msg.frame; };
+async function until(predicate) {
+  for(let i=0;i<200;i++) { if(predicate()) return; await wait(40); }
+  throw new Error('Timed out waiting for a server update');
 }
-
-const bail = setTimeout(() => {
-  console.error("\nTIMEOUT — could not reach the database at " + BASE);
-  process.exit(1);
-}, 20000);
-
 try {
-  console.log("room " + code + ", player " + pid + "\n");
-
-  // 1. the room itself
-  let res = await put(`rooms/${code}`, { game: GAME_ID, status: "lobby", createdAt: Date.now() });
-  check("create room", res.ok, "HTTP " + res.status);
-
-  // 2. the blade stream — write, overwrite, and confirm it replaced rather
-  //    than accumulated. This is the whole difference from PenDraw's push().
-  const samples = [
-    { x: 0.10, y: 0.90, vx: 0.0, vy: 0.0, t: Date.now() },
-    { x: 0.50, y: 0.50, vx: 2.4, vy: -1.8, t: Date.now() },
-    { x: 0.92, y: 0.18, vx: 3.1, vy: -0.4, t: Date.now() },
-  ];
-  for (const s of samples) {
-    res = await put(`rooms/${code}/input/${pid}`, s);
-    if (!res.ok) { check("write blade sample", false, "HTTP " + res.status); break; }
+  await until(()=>frame);
+  const count = 10;
+  assert.equal(frame.hud.capacity, count);
+  const scores = Array(count).fill(null);
+  const callbacks = i => ({ onHud: hud => scores[i] = hud, onStatus() {}, onClosed() {} });
+  const seats = Array.from({ length: count }, (_, i) => i);
+  clients.push(...await Promise.all(seats.map(i => createController(ticket.code, callbacks(i), base.href))));
+  assert.deepEqual(clients.map(c => c.slot).sort((a, b) => a - b), seats);
+  await assert.rejects(createController(ticket.code, callbacks(count), base.href), /Room full/);
+  clients[0].sendCmd('start');
+  await until(()=>frame.hud.status==='playing' && frame.targets.length);
+  const glyph=SPELLS.find(s=>s.id===frame.targets[0].spell).glyph;
+  // Submit the same rune from all ten independent sockets, ending together.
+  for(let n=1;n<glyph.length;n++) {
+    const [x,y]=glyph[n-1], [toX,toY]=glyph[n];
+    const steps=Math.max(1,Math.ceil(Math.hypot(toX-x,toY-y)*10));
+    for(let j=0;j<steps;j++) {
+      for(const c of clients) c.sendBlade({x:x+(toX-x)*j/steps,y:y+(toY-y)*j/steps,cast:true});
+      await wait(20);
+    }
   }
-  const last = await get(`rooms/${code}/input/${pid}`);
-  check("blade sample readable", last && typeof last.x === "number", JSON.stringify(last));
-  check("last write wins (no growth)", last?.x === 0.92 && last?.y === 0.18, "x=" + last?.x);
-  check("velocity survives the trip", last?.vx === 3.1, "vx=" + last?.vx);
-
-  const inputNode = await get(`rooms/${code}/input`);
-  check("one node per player", Object.keys(inputNode || {}).length === 1, Object.keys(inputNode || {}).join(","));
-
-  // 3. the HUD comes back the other way
-  await put(`rooms/${code}/hud`, { score: 120, best: 340, lives: 2, combo: 3, status: "playing" });
-  const hud = await get(`rooms/${code}/hud`);
-  check("hud round trip", hud?.score === 120 && hud?.lives === 2);
-
-  // 4. the rules still hold the line
-  res = await put("nope_not_a_room", { x: 1 });
-  check("writes outside rooms/ are rejected", res.status === 401 || res.status === 403, "HTTP " + res.status);
-  res = await put("rooms/abc", { x: 1 });
-  check("non-numeric room codes are rejected", res.status === 401 || res.status === 403, "HTTP " + res.status);
-
-  await del(`rooms/${code}`);
-  const gone = await get(`rooms/${code}`);
-  check("cleanup", gone === null);
-
-  clearTimeout(bail);
-  console.log(failures === 0 ? "\nRELAY TEST: PASS" : `\nRELAY TEST: FAIL (${failures})`);
-  process.exit(failures === 0 ? 0 : 1);
-} catch (e) {
-  clearTimeout(bail);
-  await del(`rooms/${code}`).catch(() => {});
-  console.error("\nRELAY TEST ERROR: " + e.message);
-  process.exit(1);
-}
+  const [x,y]=glyph.at(-1);
+  for(const c of clients) { c.sendBlade({x,y,cast:true}); c.sendBlade({x,y,cast:false}); }
+  await until(() => frame.hud.castNumber === count && scores.every(h => h?.castNumber === count));
+  assert.equal(frame.hud.score, 1);
+  assert.equal(scores.filter(h => h.score === 1 && h.castOk && h.rank === 1).length, 1);
+  assert.equal(scores.filter(h => h.score === 0 && h.castOk === false && h.rank === 2).length, 9);
+  const departed = clients.pop();
+  departed.destroy();
+  await until(() => frame.hud.status === 'playing' && frame.hud.playerCount === 9);
+  const replacement = await createController(ticket.code, callbacks(9), base.href);
+  clients.push(replacement);
+  assert.equal(replacement.slot, departed.slot);
+  await until(() => frame.hud.playerCount === 10 && scores[9]?.wizardNumber === replacement.slot + 1 && scores[9]?.lastCast === 0);
+  assert.equal(scores[9].score, 0);
+  while (clients.length > 1) clients.pop().destroy();
+  await until(() => frame.hud.status === 'lobby' && frame.hud.playerCount === 1);
+  console.log('PASS ten Java WebSocket controllers: admission, overflow rejection, contested casts, standings, live replacement and disconnect.');
+} finally { for(const c of clients)c.destroy(); screen.close(); }

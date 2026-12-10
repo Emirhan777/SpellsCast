@@ -4,29 +4,6 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>SpellsCast — Big Screen</title>
-  <script>
-    // GitHub Pages lets a browser reuse its copy of each file for ten minutes,
-    // and a normal refresh only re-checks the page itself, not the game's
-    // JavaScript. So straight after a fix is pushed, a refresh can still run the
-    // old code. Tagging each module with a token that changes on every load
-    // makes a refresh always run the latest version. It has to be an import map
-    // added before any module loads, so that the files the modules import from
-    // each other are tagged too.
-    (() => {
-      const v = Date.now().toString(36);
-      const files = ["game/engine.js", "game/audio.js", "game/music.js", "game/blade.js", "game/spells.js",
-        "game/targets.js", "game/net.js", "game/match.js", "game/wand-stream.js", "game/launch.js", "game/tilt.js", "firebase-config.js"];
-      const imports = {};
-      for (const f of files) {
-        const url = new URL(f, document.baseURI).href;
-        imports[url] = url + "?v=" + v;
-      }
-      const map = document.createElement("script");
-      map.type = "importmap";
-      map.textContent = JSON.stringify({ imports });
-      document.currentScript.after(map);
-    })();
-  </script>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
     :root {
@@ -153,16 +130,22 @@
     #matchSetup button { border: 0; background: #eed297; color: #281b31; font-weight: 800; cursor: pointer; }
     #matchSetup button:disabled { opacity: .45; cursor: default; }
     #matchHelp, #inviteNotice { font-size: 13px; line-height: 1.5; color: #c9bfdc; }
-    #duelHud { position: fixed; top: 3vh; left: 3vw; right: 17vh; z-index: 7; display: none;
-      justify-content: space-between; align-items: center; gap: 24px; pointer-events: none; }
-    #duelHud .wizard { font-size: clamp(14px, 2vh, 24px); font-weight: 800; color: #7fdcff; }
-    #duelHud .wizard:last-child { color: #ff9ad5; text-align: right; }
-    #duelHud strong { display: block; color: white; font-size: clamp(26px, 5vh, 48px); }
+    #duelHud { position: fixed; top: 2vh; left: 3vw; right: calc(4vw + 11vh); z-index: 7; display: none;
+      align-items: flex-start; gap: 16px; pointer-events: none; }
+    #standings { display: flex; flex-wrap: wrap; gap: 4px 8px; }
+    #standings .wizard { display: flex; gap: 8px; align-items: baseline; padding: 3px 8px;
+      background: #191326df; border-left: 3px solid; border-radius: 3px; font-size: clamp(14px, 2.4vh, 24px); }
+    #standings strong { color: white; font-variant-numeric: tabular-nums; }
     #duelTime { color: #ffe9a8; font-size: clamp(24px, 4vh, 38px); font-variant-numeric: tabular-nums; }
-    body.duel #soundPrompt { top: 10vh; }
+    body.duel #soundPrompt { top: auto; bottom: 8vh; }
+    #joinLive { position: fixed; left: 3vw; bottom: 8vh; z-index: 9; background: #191326ee;
+      border: 1px solid #665779; border-radius: 10px; padding: 8px 12px; font-size: 14px; }
+    #joinLive summary { cursor: pointer; }
+    #joinLive img { display: block; width: 160px; margin-top: 8px; }
     body.duel #lobby { gap: 1.8vh; transform: translateY(-3vh); }
     body.duel #lobby h1 { font-size: 4.8vh; }
     body.duel #lobby .card img, body.duel #lobby .card .fallback { width: 28vh; height: 28vh; }
+    #lobby.full .card, #lobby.full .url { display: none; }
     @media (max-width: 700px) { #matchSetup { top: auto; bottom: 8vh; right: 2vw; width: 190px; padding: 12px; }
       #lobby, body.duel #lobby { transform: translate(-14vw, -2vh) scale(.75); } #duelHud { gap: 12px; right: 14vh; } }
   </style>
@@ -183,17 +166,17 @@
   </div>
 
   <div id="livesBox" class="ov" style="display:none"></div>
-  <div id="duelHud" aria-label="Wizard duel scoreboard">
-    <div class="wizard">Wizard 1 · blue<strong id="wizard1Score">0</strong></div>
+  <div id="duelHud" aria-label="Multiplayer scoreboard">
     <div id="duelTime" aria-label="Time remaining">1:30</div>
-    <div class="wizard">Wizard 2 · pink<strong id="wizard2Score">0</strong></div>
+    <div id="standings" role="list" aria-label="Wizard scores"></div>
   </div>
+  <details id="joinLive" hidden><summary>Join room <b id="liveCode"></b></summary><img id="liveQr" alt="Scan to join this round"></details>
   <aside id="matchSetup" aria-label="Game setup">
-    <label>Game mode<select id="modeSelect"><option value="solo">Classic</option><option value="duel">Wizard duel · 2 players</option></select></label>
+    <label>Game mode<select id="modeSelect"><option value="solo">Classic</option><option value="duel">Wizard free-for-all · 2–10</option></select></label>
     <label id="durationLabel" hidden>Match length<select id="durationSelect"><option value="60">1 minute</option><option value="90" selected>90 seconds</option><option value="120">2 minutes</option><option value="180">3 minutes</option></select></label>
     <p id="matchHelp" role="status">Connect your wand, then start.</p>
     <button id="startMatch" disabled>Start game</button>
-    <button id="invitePlayer" disabled>Invite second player</button>
+    <button id="invitePlayer" disabled>Invite players</button>
     <p id="inviteNotice" role="status" hidden></p>
   </aside>
 
@@ -230,10 +213,11 @@
       <img id="qrImg" alt="Scan to play" />
       <div class="fallback" id="qrFallback"></div>
     </div>
-    <div class="cap">Scan to grab your wand</div>
+    <div class="cap" id="lobbyCaption">Scan to grab your wand</div>
     <div class="sub">Hold the cast button, draw the rune, let go</div>
     <div class="sub">room <b id="codeText">------</b></div>
     <div class="url" id="urlText"></div>
+    <div class="sub" id="manualJoin" hidden></div>
   </div>
 
   <div id="ready">
@@ -251,6 +235,8 @@
 
   <script type="module">
     import { createGame } from "./game/engine.js";
+    import { BLADE_COLORS } from "./game/blade.js";
+    import { createRemoteDisplay } from "./game/remote-display.js";
     import { createHost } from "./game/net.js";
     import { MUSIC_TRACKS } from "./game/music.js";
     import { parseLaunch } from "./game/launch.js";
@@ -270,19 +256,20 @@
     const slots = new Map();  // pid -> slot
 
     // ---- the game runs whether or not a phone ever shows up -----------------
-    const game = createGame($("stage"), {
+    const game = (MOUSE ? createGame : createRemoteDisplay)($("stage"), {
+      command: message => host?.send(message),
       onHud: (hud) => {
         latestHud = hud;
         $("scoreVal").textContent = hud.score;
         $("bestVal").textContent = (hud.score >= hud.best ? "NEW BEST " : "BEST ") + hud.best;
         renderLives(hud.lives);
         renderMatch(hud);
-        host?.setHud(hud);
+
       },
       onState: (state) => {
         const playing = state === "playing" || state === "countdown" || state === "over";
         renderMatch({ ...latestHud, status: state });
-        host?.setStatus(state === "countdown" ? "playing" : state);
+
       },
     });
 
@@ -295,25 +282,42 @@
       $('matchSetup').style.display = active ? 'none' : 'grid';
       $('durationLabel').hidden = !duel;
       $('modeSelect').value = hud.mode || 'solo';
-      $('invitePlayer').disabled = !host || sharingInvite || hud.playerCount !== 1;
-      $('invitePlayer').textContent = (hud.playerCount ?? 0) >= 2 ? 'Both players connected' : 'Invite second player';
+      if (hud.duration) $('durationSelect').value = String(hud.duration);
+      const full = hud.playerCount >= hud.capacity;
+      $('lobby').classList.toggle('full', full);
+      $('lobbyCaption').textContent = full ? 'All ' + hud.capacity + ' wands connected' : 'Scan to grab your wand';
+      $('invitePlayer').disabled = !host || sharingInvite || full;
+      $('invitePlayer').textContent = full ? 'Room full' : 'Invite players';
+      $('joinLive').hidden = !host || !active || full;
+      if ($('joinLive').hidden) $('joinLive').open = false;
       $('lobby').style.display = hud.status === 'lobby' && (duel || !connected) ? 'flex' : 'none';
       $('ready').style.display = hud.status === 'lobby' && connected && !duel ? 'flex' : 'none';
       const players = Object.values(hud.wizards || {});
-      for (const slot of [0, 1]) $('wizard' + (slot + 1) + 'Score').textContent = players.find(w => w.slot === slot)?.score ?? 0;
+      const standings = hud.finalStandings?.length ? hud.finalStandings : players.sort((a,b) => b.score - a.score || a.slot - b.slot);
+      $('standings').replaceChildren(...standings.map(wizard => {
+        const entry = document.createElement('div');
+        entry.className = 'wizard';
+        entry.setAttribute('role', 'listitem');
+        entry.style.color = BLADE_COLORS[wizard.slot].glow;
+        const score = document.createElement('strong');
+        score.textContent = wizard.score;
+        entry.append('W' + (wizard.slot + 1), score);
+        entry.setAttribute('aria-label', `Wizard ${wizard.slot + 1}, ${wizard.score} points`);
+        return entry;
+      }));
       const seconds = hud.timeLeft ?? 90;
       $('duelTime').textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
       $('startMatch').disabled = duel ? !hud.matchReady : !connected;
-      $('startMatch').textContent = hud.status === 'over' ? 'Rematch' : duel ? 'Start duel' : 'Start game';
+      $('startMatch').textContent = hud.status === 'over' ? 'Rematch' : duel ? 'Start match' : 'Start game';
       $('matchHelp').textContent = hud.matchNotice || (duel
-        ? hud.matchReady ? 'Both wizards ready. First correct cast earns 1 point per target. Highest score wins.' : `Scan the QR on both phones. ${players.length} / 2 wizards connected.`
+        ? `${players.length} / ${hud.capacity} wizards connected. ${hud.matchReady ? 'First correct cast scores. Highest score wins.' : 'Scan the QR on at least two phones to start.'}`
         : 'Cast a spell or press Start game.');
     }
     $('modeSelect').onchange = () => game.configureMatch($('modeSelect').value, Number($('durationSelect').value));
     $('durationSelect').onchange = () => game.configureMatch($('modeSelect').value, Number($('durationSelect').value));
     $('startMatch').onclick = () => game.start();
     $('invitePlayer').onclick = async () => {
-      if (!host || sharingInvite || game.playerCount !== 1 || !['lobby', 'over'].includes(game.state)) return;
+      if (!host || sharingInvite || latestHud.playerCount >= latestHud.capacity || !['lobby', 'over'].includes(game.state)) return;
       if (latestHud.mode !== 'duel') game.configureMatch('duel', Number($('durationSelect').value));
       sharingInvite = true; renderMatch(latestHud);
       try {
@@ -462,7 +466,7 @@
       renderMatch(latestHud);
     }
 
-    try {
+    if (!MOUSE) try {
       const launch = parseLaunch(location.hash);
       if (location.hash.startsWith('#launch=') && !launch) throw new Error('Invalid game link. Create a new link in the SpellsCast app.');
       if (launch) {
@@ -473,44 +477,28 @@
       }
       host = await createHost({
         launch,
-        onJoin(pid, slot) {
-          slots.set(pid, slot);
-          game.addPlayer(pid, slot);
-          setConnected(true, slots.size > 1 ? slots.size + " wands connected" : "wand connected");
+        onFrame(frame) {
+          const n = frame.wands.length;
+          slots.clear();
+          for (const w of frame.wands) slots.set(w.pid, w.slot);
+          const label = n ? n + (n === 1 ? ' wand connected' : ' wands connected') : 'waiting for a phone';
+          if ($("connText").textContent !== label) setConnected(n > 0, label);
+          game.accept(frame);
         },
-        onLeave(pid) {
-          slots.delete(pid);
-          game.removePlayer(pid);
-          if (slots.size === 0) {
-            setConnected(false, "wand disconnected — scan again");
-            // Nobody is holding a wand any more; there is no run to continue.
-            if (!MOUSE) game.lobby();
-          } else {
-            setConnected(true, slots.size + " wands connected");
-          }
-        },
-        // TRANSPORT: every blade sample the phone sends arrives here.
-        onBlade(pid, sample) {
-          if (!slots.has(pid)) return;
-          game.input(pid, sample, slots.get(pid) || 0);
-        },
-        onCmd(pid, type) {
-          if (!slots.has(pid)) return;
-          if (type === "start" && (game.state === "lobby" || game.state === "over")) game.start();
-          else if (type === "again" && game.state === "over") game.start();
-          else if (type === 'invite' && latestHud.mode !== 'duel' && ['lobby', 'over'].includes(game.state)) {
-            game.configureMatch('duel', Number($('durationSelect').value));
-          }
+        onClosed(reason) {
+          $("err").style.display = 'flex';
+          $("errText").textContent = reason;
         },
       });
-      host.setHud(latestHud);
       $("launchScreen").style.display = 'none';
       if (launch) history.replaceState(null, '', location.pathname + location.search);
 
       $("codeText").textContent = host.code;
       $("urlText").textContent = host.joinUrl;
+      $("manualJoin").textContent = "To join without a camera, open " + new URL("join.html", host.joinUrl).href;
+      $("manualJoin").hidden = false;
 
-      // Same QR service PenDraw uses. The QR is the whole way in, so a blank
+      // Java serves the QR locally. A blank
       // white card is the worst possible failure: show it as loading, and if the
       // request errors OR just never answers, put the URL in the card instead.
       const qr = $("qrImg");
@@ -529,7 +517,9 @@
       qr.onload = () => { if (!qrSettled) { qrSettled = true; fb.style.display = "none"; qr.style.display = "block"; } };
       qr.onerror = () => qrFallback();
       setTimeout(() => qrFallback(), 6000);
-      qr.src = "https://api.qrserver.com/v1/create-qr-code/?size=400x400&margin=0&data=" + encodeURIComponent(host.joinUrl);
+      qr.src = "api/qr?url=" + encodeURIComponent(host.joinUrl);
+      $('liveQr').src = qr.src;
+      $('liveCode').textContent = host.code;
       setConnected(slots.size > 0, slots.size ? "wand connected" : "waiting for a phone");
     } catch (e) {
       $("launchScreen").style.display = 'none';
@@ -543,6 +533,7 @@
     // exercise the whole casting path with no phone in the room is what makes
     // tuning the gestures bearable.
     if (MOUSE) {
+      $("modeSelect").disabled = true;
       const MOUSE_PID = "mouse";
       game.addPlayer(MOUSE_PID, 0);
       setConnected(true, "mouse wand (dev)");

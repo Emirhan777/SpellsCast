@@ -14,8 +14,7 @@
     "**/*.ts",
     "**/*.tsx",
     "../game/spells.js",
-    "../game/tilt.js",
-    "../firebase-config.js"
+    "../game/tilt.js"
   ],
   "exclude": [
     "node_modules"

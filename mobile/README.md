@@ -1,6 +1,16 @@
-# SpellsCast for iPhone
+# SpellsCast mobile controller
 
-A native Expo / React Native wand controller for the [SpellsCast browser game](https://emirhan777.github.io/SpellsCast/). Expo SDK 58, iOS 16.4 or later.
+A native Expo / React Native wand controller for the [SpellsCast Java server](../README.md#run-the-java-server). Expo SDK 58, iOS 16.4 or later.
+
+## Play with the Android APK
+
+Install the classroom APK on each phone. Start the Java game on the computer and open its Wi-Fi address on the shared display. In the Android app choose **Join an existing game → Scan the game QR** and scan the QR on that display. Choose **Use touch controls** or **Use motion wand**. Start the match after at least two wands connect.
+
+The QR includes both the room code and the server address. To join without a camera in Android 1.2.5, open the server’s `/join.html` page on the phone, enter the displayed room code and tap **Open in SpellsCast**. The page hands the server address to the installed app. If the computer changes networks, open its new Wi-Fi address on the display. On separate networks, the APK accepts a room link from a publicly reachable HTTPS Java host. **Play on this device** also works offline.
+
+In classroom APK 1.2.6, open **Join an existing game** and paste the room link in **Game server**, or enter the computer’s Wi-Fi address and six-digit code separately. Tap **Connect**. The app remembers the server after a successful join. Update the address when the computer changes networks.
+
+To produce another signed Android installer, run `npx eas-cli@latest build --platform android --profile classroom` from the mobile directory. The classroom profile permits local HTTP traffic. Scanning a room QR uses the address printed in the QR.
 
 ## Play on this device
 
@@ -28,7 +38,7 @@ its borders depend on the TV aspect ratio and mirroring settings. Wireless
 mirroring may add display delay. Local play pauses while opening the guide or
 leaving the foreground, and interrupted strokes do not cast.
 
-No QR, room, second device or internet is needed for local play. Wizard duel
+No QR, room, second device or internet is needed for local play. The multiplayer free-for-all
 remains a separate-screen mode. Local play is available in App Store version
 **1.2.0 (9)**; version 1.1.0 (6) predates it. Expo Go supports the
 required modules. Test both landscape motion and mirroring on a physical iPhone.
@@ -37,14 +47,9 @@ After changing game code, run `npm run build:device-game`;
 `npm run check:device-game` verifies the generated bundle. Production builds
 regenerate the offline bundle automatically.
 
-## Invite a second player online
+## Invite players online
 
-Connect your wand to an open game, then tap **Invite second player** on the
-connected screen or wand controls before a round. The share sheet sends that
-room's player link and prepares the screen for **Wizard duel**. The recipient
-can play in their browser or choose **Open in SpellsCast** to use the iOS app.
-Keep the game screen open; the link joins that room rather than starting a new one.
-Once both players connect, choose **Start duel**.
+Connect your wand to an open game and tap **Invite players** before a round. The share sheet sends the room's controller link. Players can use their browser or choose **Open in SpellsCast** in a build configured for this Java server. Start a match with any 2–10 wizards. During play, additional players can scan the QR under **Join room** on the shared screen.
 
 Sharing keeps your wand connected while the share sheet is open. A real network
 disconnect still requires reconnecting. Full rooms disable invitations, and
@@ -57,6 +62,8 @@ The invite button is included in **1.2.1 (10)**, submitted to Apple on October 2
 version **1.2.0 (9)** predates it.
 
 ## Try it in Expo Go
+
+Set `EXPO_PUBLIC_GAME_URL` in `mobile/.env.local` to the running server’s complete URL, preferably HTTPS on physical devices. Restart Expo after changing this value. The loopback default is for local development. The controllers, invitations and screen reservation flow all use this address.
 
 From this directory:
 
@@ -76,12 +83,7 @@ The Expo QR opens the app. The game QR pairs your wand. The tunnel URL is tempor
 
 Sound and music play on the big screen. Click the big screen once to enable its audio.
 
-For a timed two-player match, select **Wizard duel** and its length on the big
-screen, then join the same QR/room from both phones. The updated controller shows
-your wizard number, your score, the opponent's score, time remaining and the
-winner. Tap **Start duel** once both wizards are connected, or **Rematch** after
-the result. The duel HUD is included in version 1.1.0 (6), submitted to Apple and waiting
-for review. The published 1.0.1 (5) binary predates the duel HUD.
+For a timed free-for-all, choose the round length on the big screen. Each controller shows its wizard number, score, rank and remaining time. Tap **Start match** once at least two wizards connect, or **Rematch** after the result.
 
 ## Start a game from the app
 
@@ -94,7 +96,7 @@ Choose **Start a game** on the home screen:
 
 The automatic link is valid for ten minutes and one screen. Going back or replacing it cancels an unused link; cancelling after a screen claims it does not delete the running game. Returning from the share sheet resumes pairing. Links that have expired or already been used cannot open a second host.
 
-Pending links reserve a room with `status: waiting-screen` and an expiring launch token. The screen claims it atomically, then takes over normal room cleanup. The app removes unused reservations on cancellation or expiry while running; an abrupt app termination can leave an expired reservation in the database. Expiry prevents its use but does not provide server-side garbage collection. Launch tokens distinguish handoffs within the existing anonymous room relay; they are not an authentication boundary.
+The Java server reserves a six-digit code and a display token. It checks and consumes the token under the room membership lock. The native app polls for a successful screen claim. Empty rooms expire on the server after ten minutes.
 
 ## Included
 
@@ -130,9 +132,9 @@ npx expo-doctor
 npx expo export --platform ios --output-dir dist-ios
 ```
 
-`test:relay` explicitly uses the configured Firebase database, creates an unused temporary room, checks pairing and packets, and removes the room. The other tests run locally. `expo export` validates the iOS JavaScript/Hermes bundle; it is not a signed iOS binary or a substitute for testing the device camera and motion sensors.
+`test:relay` explicitly uses the running Java server and checks native pairing, slot capacity and start commands. The other tests run locally. `expo export` validates the iOS JavaScript/Hermes bundle; it is not a signed iOS binary or a substitute for testing the device camera and motion sensors.
 
-Metro watches the parent directory to share the game code and Firebase configuration. Keep `mobile/` inside this repository. Run EAS builds here so the repository's shared files are included.
+Metro watches the parent directory to share the WebSocket client and game code. Keep `mobile/` inside this repository. Run EAS builds here so the repository's shared files are included.
 
 ## App Store
 

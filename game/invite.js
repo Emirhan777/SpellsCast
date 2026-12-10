@@ -5,7 +5,7 @@ export function playerInvite(code, baseUrl = 'https://emirhan777.github.io/Spell
   url.searchParams.set('room', code);
   return {
     title: 'Join my SpellsCast game',
-    text: `Join me as the second wizard in SpellsCast! Room ${code}. Open this link on your phone while our game screen stays open.`,
+    text: `Join my SpellsCast match! Room ${code}. Open this link on your phone while our game screen stays open.`,
     url: url.href,
   };
 }

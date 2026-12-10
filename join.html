@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#100c20">
+  <title>Join a room · SpellsCast</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100svh; display: grid; place-items: center; padding: 24px;
+      background: #100c20; color: #f4effa; font: 17px/1.5 system-ui, sans-serif; }
+    main { width: min(100%, 360px); }
+    h1 { color: #eed297; font-size: 32px; margin: 0 0 8px; }
+    p { margin: 0 0 24px; color: #c9bfdc; }
+    label { display: block; font-weight: 600; }
+    input, button { width: 100%; border-radius: 10px; font: inherit; padding: 12px 16px; }
+    input { margin: 6px 0 16px; background: #211a31; border: 1px solid #827296;
+      color: white; letter-spacing: .3em; font-size: 24px; }
+    button { border: 0; background: #eed297; color: #281b31; font-weight: 700; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Join SpellsCast</h1>
+    <p>Enter the code on the game screen to open this room in the installed app.</p>
+    <form id="join">
+      <label for="code">Room code</label>
+      <input id="code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6"
+        placeholder="000000" required title="Enter the six-digit room code" autocomplete="off">
+      <button type="submit">Open in SpellsCast</button>
+    </form>
+  </main>
+  <script>
+    const code = document.getElementById('code');
+    const prefilled = new URL(location.href).searchParams.get('room');
+    if (/^\d{6}$/.test(prefilled || '')) code.value = prefilled;
+    document.getElementById('join').addEventListener('submit', event => {
+      event.preventDefault();
+      const controller = new URL('play.html', document.baseURI);
+      controller.searchParams.set('room', code.value);
+      const target = 'join?room=' + encodeURIComponent(controller.href);
+      location.href = /Android/i.test(navigator.userAgent)
+        ? 'intent://' + target + '#Intent;scheme=spellscast;package=com.emirhan777.spellscast;end'
+        : 'spellscast://' + target;
+    });
+  </script>
+</body>
+</html>
